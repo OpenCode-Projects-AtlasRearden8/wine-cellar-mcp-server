@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wine-cellar-mcp"
+version = "0.1.0"
+description = "Local-first stdio MCP server for home winemakers to track vintages, bottles, drink windows, and tastings in plain JSON."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Asdale Dynamics, LLC" }]
+keywords = ["wine", "cellar", "mcp", "local-first", "winemaking", "json"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+]
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=7", "jsonschema>=4"]
+
+[project.scripts]
+wine-cellar-mcp = "wine_cellar_mcp.server:main"
+
+[tool.setuptools.packages.find]
+include = ["wine_cellar_mcp*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

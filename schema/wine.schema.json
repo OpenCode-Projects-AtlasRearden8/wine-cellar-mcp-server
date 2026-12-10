@@ -1,0 +1,221 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:wine-cellar:schema:wine:1",
+  "title": "Cellar Wine Vintage",
+  "description": "One wine vintage stored as a plain JSON file by wine-cellar-mcp.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "name",
+    "producer",
+    "vintage",
+    "style",
+    "varietal",
+    "region",
+    "country",
+    "drink_from",
+    "drink_until",
+    "bottle_count",
+    "bottle_size_ml",
+    "location",
+    "purchase_price",
+    "currency",
+    "notes",
+    "created_at",
+    "updated_at",
+    "bottle_events",
+    "tastings"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^w-[0-9a-f]{10}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 160
+    },
+    "producer": {
+      "type": "string",
+      "maxLength": 160
+    },
+    "vintage": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 1800,
+          "maximum": 2100
+        },
+        {
+          "const": "NV"
+        }
+      ]
+    },
+    "style": {
+      "type": "string",
+      "enum": ["red", "white", "rose", "sparkling", "dessert", "fortified", "orange", "other"]
+    },
+    "varietal": {
+      "type": "string",
+      "maxLength": 160
+    },
+    "region": {
+      "type": "string",
+      "maxLength": 160
+    },
+    "country": {
+      "type": "string",
+      "maxLength": 120
+    },
+    "drink_from": {
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "drink_until": {
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "bottle_count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10000
+    },
+    "bottle_size_ml": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 15000
+    },
+    "location": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "purchase_price": {
+      "oneOf": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "currency": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$"
+    },
+    "notes": {
+      "type": "string",
+      "maxLength": 4000
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "bottle_events": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/bottle_event"
+      }
+    },
+    "tastings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/tasting"
+      }
+    }
+  },
+  "$defs": {
+    "bottle_event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "quantity", "date", "note", "created_at"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^e-[0-9a-f]{10}$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["add", "remove", "tasting"]
+        },
+        "quantity": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "date": {
+          "type": "string",
+          "format": "date"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "tasting": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "date", "rating", "notes", "created_at"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^t-[0-9a-f]{10}$"
+        },
+        "date": {
+          "type": "string",
+          "format": "date"
+        },
+        "rating": {
+          "oneOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}
