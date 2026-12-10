@@ -7,6 +7,8 @@ import pytest
 
 jsonschema = pytest.importorskip("jsonschema")
 
+from wine_cellar_mcp.server import TOOLS  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMA_PATH = ROOT / "schema" / "wine.schema.json"
 
@@ -73,3 +75,15 @@ def test_schema_rejects_unknown_fields(validator, store):
     wine = store.create_wine(name="Barolo", vintage=2019, bottles=1)
     wine["surprise"] = True
     assert list(validator.iter_errors(wine))
+
+
+def test_tool_input_schemas_are_valid_and_internally_consistent():
+    names = [tool["name"] for tool in TOOLS]
+    assert len(names) == len(set(names))
+    for tool in TOOLS:
+        schema = tool["inputSchema"]
+        jsonschema.Draft202012Validator.check_schema(schema)
+        assert schema["type"] == "object"
+        assert schema["additionalProperties"] is False
+        assert set(schema["required"]) <= set(schema["properties"])
+        assert tool["description"].strip()

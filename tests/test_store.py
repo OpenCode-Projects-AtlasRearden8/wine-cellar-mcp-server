@@ -70,10 +70,13 @@ def test_add_and_remove_bottles(store: WineStore):
     assert event["date"] == "2026-11-20"
     assert len(updated["bottle_events"]) == 2
 
-    updated, removed = store.remove_bottles(wine_id=wine_id, quantity=2, reason="Gift")
+    updated, removed = store.remove_bottles(
+        wine_id=wine_id, quantity=2, reason="Gift", removed_on="2026-11-01"
+    )
     assert updated["bottle_count"] == 4
     assert removed["type"] == "remove"
     assert removed["note"] == "Gift"
+    assert removed["date"] == "2026-11-01"
 
     with pytest.raises(ValidationError, match="cannot remove 9 bottles"):
         store.remove_bottles(wine_id=wine_id, quantity=9)
@@ -198,3 +201,92 @@ def test_create_wine_rejects_bad_input_without_writing(store: WineStore):
     with pytest.raises(ValidationError):
         create_barolo(store, vintage=1500)
     assert store.list() == []
+
+
+def test_import_csv_preview_and_real_import(store: WineStore, tmp_path):
+    csv_path = tmp_path / "cellar.csv"
+    csv_path.write_text(
+        "\ufeffWine Name,Year,Winery,Grape,Type,Drink From,Drink Until,Bottle Count,"
+        "Bottle Size,Price,Currency,Storage,Notes,Extra\n"
+        "Barolo,2019,Giacomo Conterno,Nebbiolo,red,2026-01,2032-12,2,750,85,USD,"
+        "Rack A3,\"Tar, roses\",ignore me\n"
+        "Chablis,NV,William Fevre,Chardonnay,white,2030-01,2040-12,3,750,40,EUR,"
+        "Rack B1,,\n",
+        encoding="utf-8",
+    )
+
+    preview = store.import_csv(str(csv_path), dry_run=True)
+    assert preview["ok"] is True
+    assert preview["dry_run"] is True
+    assert preview["candidate_count"] == 2
+    assert preview["imported_count"] == 0
+    assert preview["ignored_columns"] == ["Extra"]
+    assert [wine["row"] for wine in preview["wines"]] == [2, 3]
+    assert store.list() == []
+
+    report = store.import_csv(str(csv_path))
+    assert report["ok"] is True
+    assert report["imported_count"] == 2
+    assert report["errors"] == []
+    assert report["ignored_columns"] == ["Extra"]
+    assert len(report["wines"]) == 2
+    assert len(list(store.wines_dir.glob("w-*.json"))) == 2
+
+    wines = {wine["name"]: wine for wine in store.list()}
+    assert wines["Barolo"]["vintage"] == 2019
+    assert wines["Barolo"]["bottle_count"] == 2
+    assert wines["Barolo"]["notes"] == "Tar, roses"
+    assert wines["Barolo"]["drink_until"] == "2032-12"
+    assert wines["Chablis"]["vintage"] == "NV"
+    assert wines["Chablis"]["style"] == "white"
+    assert wines["Chablis"]["bottle_count"] == 3
+    assert wines["Chablis"]["purchase_price"] == 40.0
+
+
+def test_import_csv_rejects_any_invalid_row_without_writing(store: WineStore, tmp_path):
+    csv_path = tmp_path / "bad.csv"
+    csv_path.write_text(
+        "name,vintage,producer,bottles\n"
+        "Good Wine,2020,Good Producer,1\n"
+        "Bad Wine,1500,Bad Producer,2\n",
+        encoding="utf-8",
+    )
+    report = store.import_csv(str(csv_path))
+    assert report["ok"] is False
+    assert report["imported_count"] == 0
+    assert len(report["errors"]) == 1
+    assert report["errors"][0]["row"] == 3
+    assert "vintage" in report["errors"][0]["error"]
+    assert store.list() == []
+
+
+def test_import_csv_header_errors_and_empty_file(store: WineStore, tmp_path):
+    missing = tmp_path / "missing.csv"
+    missing.write_text("name,producer\nBarolo,Conterno\n", encoding="utf-8")
+    with pytest.raises(ValidationError, match="vintage"):
+        store.import_csv(str(missing))
+
+    duplicate = tmp_path / "duplicate.csv"
+    duplicate.write_text("name,vintage,quantity,bottle count\nA,2020,1,1\n", encoding="utf-8")
+    with pytest.raises(ValidationError, match="two columns"):
+        store.import_csv(str(duplicate))
+
+    empty = tmp_path / "empty.csv"
+    empty.write_text("name,vintage\n,\n", encoding="utf-8")
+    with pytest.raises(ValidationError, match="no wine rows"):
+        store.import_csv(str(empty))
+
+    with pytest.raises(ValidationError, match="not found"):
+        store.import_csv(str(tmp_path / "nope.csv"))
+
+
+def test_import_csv_accepts_semicolon_delimited_exports(store: WineStore, tmp_path):
+    csv_path = tmp_path / "semicolon.csv"
+    csv_path.write_text(
+        "name;vintage;producer;bottles\nBarolo;2019;Giacomo Conterno;1\n",
+        encoding="utf-8",
+    )
+    report = store.import_csv(str(csv_path))
+    assert report["ok"] is True
+    assert report["imported_count"] == 1
+    assert store.list()[0]["name"] == "Barolo"

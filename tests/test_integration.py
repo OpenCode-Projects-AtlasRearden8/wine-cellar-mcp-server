@@ -226,3 +226,44 @@ def test_server_reports_parse_errors_without_crashing(tmp_path):
     assert len(responses) == 2
     assert responses[0]["error"]["code"] == -32700
     assert responses[1] == {"jsonrpc": "2.0", "id": 1, "result": {}}
+
+
+def test_csv_import_through_stdio(tmp_path):
+    data_dir = tmp_path / "cellar-data"
+    csv_path = tmp_path / "spreadsheet.csv"
+    csv_path.write_text(
+        "Wine Name,Year,Winery,Type,Bottle Count,Drink From,Drink Until,Price\n"
+        "Barolo,2019,Giacomo Conterno,red,2,2026-01,2032-12,85\n",
+        encoding="utf-8",
+    )
+    responses, process = run_server(
+        data_dir,
+        [
+            initialize(1),
+            tool(2, "import_csv", {"csv_path": str(csv_path), "dry_run": True}),
+            tool(3, "import_csv", {"csv_path": str(csv_path)}),
+            tool(4, "list_wines", {"as_of": "2026-12-10"}),
+            tool(5, "cellar_summary", {"as_of": "2026-12-10"}),
+        ],
+    )
+    assert process.stderr == ""
+    by_id = {response["id"]: response for response in responses}
+
+    preview = by_id[2]["result"]["structuredContent"]
+    assert preview["ok"] is True
+    assert preview["imported_count"] == 0
+    assert preview["candidate_count"] == 1
+
+    imported = by_id[3]["result"]["structuredContent"]
+    assert imported["ok"] is True
+    assert imported["imported_count"] == 1
+    assert imported["wines"][0]["name"] == "Barolo"
+
+    listed = by_id[4]["result"]["structuredContent"]
+    assert listed["count"] == 1
+    assert listed["wines"][0]["ready"] is True
+
+    summary = by_id[5]["result"]["structuredContent"]
+    assert summary["total_bottles"] == 2
+    assert summary["value_by_currency"] == {"USD": 170.0}
+    assert len(list((data_dir / "wines").glob("w-*.json"))) == 1

@@ -53,10 +53,10 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-def utc_today() -> Date:
-    """Return today's date in UTC."""
+def local_today() -> Date:
+    """Return today's date in the computer's local time zone."""
 
-    return datetime.now(timezone.utc).date()
+    return Date.today()
 
 
 def new_id(prefix: str) -> str:
@@ -262,7 +262,7 @@ def validate_window(drink_from: Optional[str], drink_until: Optional[str]) -> No
 
 def resolve_as_of(value: Any = None) -> Date:
     if value is None or (isinstance(value, str) and not value.strip()):
-        return utc_today()
+        return local_today()
     return parse_iso_date(value, "as_of")
 
 

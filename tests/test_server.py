@@ -56,11 +56,15 @@ def test_initialize_and_tools_list(server: WineCellarMCPServer):
     default_init = request(server, "initialize", {}, request_id=2)
     assert default_init["result"]["protocolVersion"] == "2025-06-18"
 
-    listing = request(server, "tools/list", request_id=3)
+    unsupported = request(server, "initialize", {"protocolVersion": "1999-01-01"}, request_id=3)
+    assert unsupported["result"]["protocolVersion"] == "2025-06-18"
+
+    listing = request(server, "tools/list", request_id=4)
     names = [tool["name"] for tool in listing["result"]["tools"]]
     assert names == [tool["name"] for tool in TOOLS]
     assert names == [
         "add_wine",
+        "import_csv",
         "add_bottles",
         "remove_bottles",
         "set_drink_window",
@@ -118,6 +122,32 @@ def test_add_get_and_list_wines(server: WineCellarMCPServer):
     assert filtered["structuredContent"]["count"] == 0
 
 
+def test_import_csv_tool(server: WineCellarMCPServer, tmp_path):
+    csv_path = tmp_path / "cellar.csv"
+    csv_path.write_text(
+        "Wine,Year,Bottle Count,Drink From,Drink Until\n"
+        "Barolo,2019,2,2026-01,2032-12\n",
+        encoding="utf-8",
+    )
+    preview = call_tool(server, "import_csv", {"csv_path": str(csv_path), "dry_run": True})
+    assert preview["isError"] is False
+    assert preview["structuredContent"]["ok"] is True
+    assert preview["structuredContent"]["imported_count"] == 0
+    assert preview["structuredContent"]["candidate_count"] == 1
+
+    imported = call_tool(server, "import_csv", {"csv_path": str(csv_path)})
+    assert imported["isError"] is False
+    assert imported["structuredContent"]["imported_count"] == 1
+
+    listed = call_tool(server, "list_wines", {"as_of": "2026-12-10"})
+    assert listed["structuredContent"]["count"] == 1
+    assert listed["structuredContent"]["wines"][0]["name"] == "Barolo"
+
+    bad = call_tool(server, "import_csv", {"csv_path": str(tmp_path / "nope.csv")})
+    assert bad["isError"] is True
+    assert "not found" in bad["content"][0]["text"]
+
+
 def test_bottle_movement_and_window_tools(server: WineCellarMCPServer):
     wine_id = add_barolo(server)
 
@@ -125,8 +155,13 @@ def test_bottle_movement_and_window_tools(server: WineCellarMCPServer):
     assert added["structuredContent"]["bottle_count"] == 6
     assert added["structuredContent"]["event"]["type"] == "add"
 
-    removed = call_tool(server, "remove_bottles", {"wine_id": wine_id, "quantity": 2, "reason": "Gift"})
+    removed = call_tool(
+        server,
+        "remove_bottles",
+        {"wine_id": wine_id, "quantity": 2, "reason": "Gift", "removed_on": "2026-11-15"},
+    )
     assert removed["structuredContent"]["bottle_count"] == 4
+    assert removed["structuredContent"]["event"]["date"] == "2026-11-15"
 
     too_many = call_tool(server, "remove_bottles", {"wine_id": wine_id, "quantity": 10})
     assert too_many["isError"] is True

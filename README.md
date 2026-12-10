@@ -11,6 +11,7 @@ A typical spreadsheet row says "2019 Barolo, good 2026-2032, 6 left" and three y
 ## Features
 
 - Add wine vintages with producer, region, grape, style, price, and storage location.
+- Import existing spreadsheet notes from a local CSV file, with a dry-run preview.
 - Add or remove bottles and keep a dated bottle-event history.
 - Set drink-from and drink-until months and see ready, waiting, past-window, and empty status.
 - Log dated tastings with an optional 1-5 rating and optional bottle consumption.
@@ -95,7 +96,7 @@ printf '%s\n' \
   | python3 -m wine_cellar_mcp --data-dir ./cellar-data
 ```
 
-You should see one JSON response for `initialize` and one list of ten tools.
+You should see one JSON response for `initialize` and one list of eleven tools.
 
 Add a wine and ask what is ready on a specific date:
 
@@ -110,6 +111,7 @@ printf '%s\n' \
 Then ask your assistant things like:
 
 - "Add my 2019 Barolo Cascina Francia from Giacomo Conterno, two bottles, drink 2026 through 2032, rack A3, 85 dollars each."
+- "Preview importing cellar-import.csv, then import it if the preview looks right."
 - "I bought four more of the Barolo at auction today. Add them."
 - "Log that we opened one Barolo on December 1, rated it 5, tar and roses, and take it off the count."
 - "Which bottles are ready to drink tonight?"
@@ -123,8 +125,9 @@ Then ask your assistant things like:
 | Tool | What it does |
 | --- | --- |
 | `add_wine` | Add one wine vintage with producer, style, drink window, bottle count, price, and location. |
+| `import_csv` | Import wine vintages from a local CSV spreadsheet export, optionally as a dry run. |
 | `add_bottles` | Increase the bottle count and record a dated add event. |
-| `remove_bottles` | Decrease the bottle count for gifts, breakage, or sales and record a dated remove event. |
+| `remove_bottles` | Decrease the bottle count for gifts, breakage, or sales; optionally backdate the remove event. |
 | `set_drink_window` | Set or change the drink-from and drink-until months; an empty string clears one side. |
 | `log_tasting` | Add a dated tasting note and optional 1-5 rating; optionally consume one bottle. |
 | `get_wine` | Return the full record, bottle history, tasting history, and current analysis. |
@@ -166,11 +169,55 @@ The server reports one status per wine:
 - `no_window`: no drink window has been set.
 - `empty`: the bottle count is zero.
 
-`list_ready_to_drink` only includes wines with status `ready`. Use the optional `as_of` argument with a `YYYY-MM-DD` date to test a future evening or to make a report reproducible. Without `as_of`, the server uses today's date in UTC.
+`list_ready_to_drink` only includes wines with status `ready`. Use the optional `as_of` argument with a `YYYY-MM-DD` date to test a future evening or to make a report reproducible. Without `as_of`, the server uses today's local date. Record timestamps are stored in UTC.
+
+### Importing a spreadsheet
+
+If your notes already live in a spreadsheet, save or export the sheet as CSV and import it directly. The first row must be a header. The minimum columns are `name` and `vintage`; the importer recognizes common aliases such as `wine name`, `year`, `winery`, `grape`, `type`, `drink from`, `drink until`, `bottle count`, `bottle size`, `price`, `storage`, and `notes`. Unknown columns are ignored and reported. Comma-separated files are the default; semicolon- and tab-separated exports are also detected.
+
+The path is resolved by the server process, so prefer an absolute path when your MCP client starts the server from a different working directory. Create a small file to try it:
+
+```bash
+cat > cellar-import.csv <<'CSV'
+wine name,year,winery,grape,type,drink from,drink until,bottle count,price,currency,storage,notes
+Barolo,2019,Giacomo Conterno,Nebbiolo,red,2026-01,2032-12,2,85,USD,Rack A3,Tar and roses
+Chablis,NV,William Fevre,Chardonnay,white,2030-01,2040-12,3,40,EUR,Rack B1,Crisp and mineral
+CSV
+```
+
+Preview the import without writing anything:
+
+```bash
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"terminal","version":"1.0"}}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"import_csv","arguments":{"csv_path":"./cellar-import.csv","dry_run":true}}}' \
+  | python3 -m wine_cellar_mcp --data-dir ./cellar-data
+```
+
+When the preview looks right, repeat the call without `dry_run` or pass `"dry_run": false` to write the records. Validation runs on every row before any record is written, so one bad row leaves the cellar unchanged. The importer accepts at most 10,000 data rows per file. If `style` is blank, the wine defaults to red; set `style` for whites, rose, sparkling, and other styles. Importing the same file twice creates duplicate wine records, so use the preview first and keep the source file until you are satisfied.
 
 ### Bottle history and tastings
 
-Every bottle change is recorded in `bottle_events` with an id, type (`add`, `remove`, or `tasting`), quantity, date, optional note, and creation timestamp. `log_tasting` only subtracts a bottle when `consume_bottle` is `true`; the default is `false` so you can save a note without changing the count. Removing more bottles than remain is rejected instead of producing a negative count.
+Every bottle change is recorded in `bottle_events` with an id, type (`add`, `remove`, or `tasting`), quantity, date, optional note, and creation timestamp. Use the optional `removed_on` argument to backdate a removal, such as a gift opened last week. `log_tasting` only subtracts a bottle when `consume_bottle` is `true`; the default is `false` so you can save a note without changing the count. Removing more bottles than remain is rejected instead of producing a negative count.
+
+### Backup and restore
+
+There are two safe backup paths:
+
+- Copy the whole data directory to another drive. That preserves every wine file and the export folder.
+- Run the `export_json` tool to write one combined backup file. The default location is `<data-dir>/exports/`.
+
+To restore, stop the server and copy the `wines/` folder back into your chosen data directory. The export file is a convenience snapshot; the per-wine files are the working store.
+
+### Troubleshooting
+
+- **The command appears to hang.** That is expected. The server waits for newline-delimited JSON-RPC from an MCP client. Use the client configuration above, or pipe the smoke-test messages into it.
+- **`ModuleNotFoundError: wine_cellar_mcp`.** Run commands from the repository root, or install with `python3 -m pip install -e .`.
+- **The assistant cannot find my wines.** Check that the client and the terminal use the same `--data-dir`. Prefer an absolute path in client configuration.
+- **`CSV needs a 'name' column` or `CSV needs a 'vintage' column`.** The first row must include headers the importer recognizes. Rename `Wine` to `name` or `Wine Name`, and `Year` to `vintage` or `year`, if needed.
+- **A price or bottle count is rejected during import.** Use plain numbers such as `85` and `6`, not text like `$85` or `6 left`. Clean those cells in the spreadsheet before exporting.
+- **A date is rejected.** Use `YYYY-MM` for drink windows (`2028-10`) and `YYYY-MM-DD` for tastings and acquisition dates (`2028-10-17`). Full dates are accepted in drink-window columns and reduced to the month.
+- **A bottle count will not go below zero.** The server rejects removals larger than the current count instead of creating a negative inventory.
 
 ### Example record
 
@@ -210,7 +257,7 @@ The stored wine format is documented in [`schema/wine.schema.json`](schema/wine.
 
 ## Tests
 
-The tests cover input validation, drink-window math, storage, JSON schema conformance, the MCP request handler, the stdio loop, and full subprocess integration sessions:
+The tests cover input validation, drink-window math, storage, CSV import, JSON schema conformance, tool-schema consistency, the MCP request handler, the stdio loop, and full subprocess integration sessions:
 
 ```bash
 python3 -m pytest -q
@@ -220,7 +267,7 @@ Tests run offline and use temporary directories. No network, credentials, or per
 
 ## Scope and privacy
 
-This server is deliberately small. It does not look up wines online, scrape labels, score wines, manage recipes, or sync between devices. It has no network code, no telemetry, and no accounts. It only reads and writes the local data directory you choose. Copy that directory to back it up.
+This server is deliberately small. It does not look up wines online, scrape labels, score wines, manage recipes, or sync between devices. It does not merge duplicate wines automatically during CSV import. It has no network code, no telemetry, and no accounts. It only reads and writes the local data directory you choose. Copy that directory to back it up.
 
 ## License
 

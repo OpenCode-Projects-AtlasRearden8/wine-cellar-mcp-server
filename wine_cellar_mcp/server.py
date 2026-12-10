@@ -16,8 +16,8 @@ from typing import Any, Dict, List, Optional, TextIO
 
 from . import __version__
 from .cellar import (
-    STYLES,
     STATUSES,
+    STYLES,
     analyze_wine,
     cellar_summary,
     clean_text,
@@ -29,6 +29,7 @@ from .store import WineStore
 
 SERVER_NAME = "wine-cellar"
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
+SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_DATA_DIR = Path.home() / ".local" / "share" / "wine-cellar"
 
 WINE_ID_PROPERTY = {
@@ -96,6 +97,15 @@ TOOLS: List[Dict[str, Any]] = [
         ["name", "vintage"],
     ),
     _tool(
+        "import_csv",
+        "Import wine vintages from a local CSV spreadsheet export. Validates every row first and writes nothing if any row fails.",
+        {
+            "csv_path": {"type": "string", "maxLength": 1000, "description": "Path to a local CSV file with a header row."},
+            "dry_run": {"type": "boolean", "default": False, "description": "When true, report what would be imported without writing records."},
+        },
+        ["csv_path"],
+    ),
+    _tool(
         "add_bottles",
         "Add bottles of an existing wine vintage and record a dated bottle event.",
         {
@@ -113,6 +123,7 @@ TOOLS: List[Dict[str, Any]] = [
             "wine_id": WINE_ID_PROPERTY,
             "quantity": {"type": "integer", "minimum": 1, "maximum": 10000},
             "reason": {"type": "string", "maxLength": 400, "description": "Optional reason, e.g. 'Gift' or 'Broken bottle'."},
+            "removed_on": {"type": "string", "description": "Date the bottles left the cellar, YYYY-MM-DD. Defaults to today."},
         },
         ["wine_id", "quantity"],
     ),
@@ -210,6 +221,7 @@ class WineCellarMCPServer:
         self.server_info = {"name": SERVER_NAME, "version": __version__}
         self.handlers = {
             "add_wine": self._add_wine,
+            "import_csv": self._import_csv,
             "add_bottles": self._add_bottles,
             "remove_bottles": self._remove_bottles,
             "set_drink_window": self._set_drink_window,
@@ -269,7 +281,7 @@ class WineCellarMCPServer:
 
     def _initialize(self, params: Any) -> Dict[str, Any]:
         requested = params.get("protocolVersion") if isinstance(params, dict) else None
-        protocol = requested if isinstance(requested, str) and requested else DEFAULT_PROTOCOL_VERSION
+        protocol = requested if requested in SUPPORTED_PROTOCOL_VERSIONS else DEFAULT_PROTOCOL_VERSION
         return {
             "protocolVersion": protocol,
             "capabilities": {
@@ -279,7 +291,7 @@ class WineCellarMCPServer:
             },
             "serverInfo": self.server_info,
             "instructions": (
-                "Local-first wine cellar. Add wine vintages, track bottles, set drink windows, "
+                "Local-first wine cellar. Add or import wine vintages, track bottles, set drink windows, "
                 "log tastings, and ask what is ready to drink. All data stays in local JSON files."
             ),
         }
@@ -335,6 +347,12 @@ class WineCellarMCPServer:
             "analysis": analyze_wine(wine, resolve_as_of(arguments.get("as_of"))),
         }
 
+    def _import_csv(self, arguments: Dict[str, Any]) -> Dict[str, Any]:
+        return self.store.import_csv(
+            csv_path=_required(arguments, "csv_path"),
+            dry_run=arguments.get("dry_run", False),
+        )
+
     def _add_bottles(self, arguments: Dict[str, Any]) -> Dict[str, Any]:
         wine, event = self.store.add_bottles(
             wine_id=_required(arguments, "wine_id"),
@@ -353,6 +371,7 @@ class WineCellarMCPServer:
             wine_id=_required(arguments, "wine_id"),
             quantity=_required(arguments, "quantity"),
             reason=arguments.get("reason", ""),
+            removed_on=arguments.get("removed_on"),
         )
         return {
             "wine": wine,

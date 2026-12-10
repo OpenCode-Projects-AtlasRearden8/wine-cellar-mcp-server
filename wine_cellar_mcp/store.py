@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -12,13 +13,13 @@ from .cellar import (
     SCHEMA_VERSION,
     WINE_ID_RE,
     clean_text,
+    local_today,
     new_id,
     parse_iso_date,
     parse_month,
-    sort_wines,
     searchable_text,
+    sort_wines,
     utc_now,
-    utc_today,
     validate_bool,
     validate_bottle_count,
     validate_bottle_size,
@@ -30,6 +31,7 @@ from .cellar import (
     validate_vintage,
     validate_window,
 )
+from .csv_import import read_wine_csv
 from .errors import NotFoundError, ValidationError
 
 
@@ -119,7 +121,7 @@ class WineStore:
         }
 
         if bottle_count:
-            event_date = parse_iso_date(acquired_on, "acquired_on", default=utc_today())
+            event_date = parse_iso_date(acquired_on, "acquired_on", default=local_today())
             wine["bottle_events"].append(
                 {
                     "id": new_id("e"),
@@ -190,7 +192,7 @@ class WineStore:
             "id": new_id("e"),
             "type": "add",
             "quantity": amount,
-            "date": parse_iso_date(acquired_on, "acquired_on", default=utc_today()).isoformat(),
+            "date": parse_iso_date(acquired_on, "acquired_on", default=local_today()).isoformat(),
             "note": clean_text(note, "note", max_length=400),
             "created_at": utc_now(),
         }
@@ -211,6 +213,7 @@ class WineStore:
         wine_id: str,
         quantity: Any,
         reason: Any = "",
+        removed_on: Any = None,
     ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         amount = validate_quantity(quantity)
         reason_text = clean_text(reason, "reason", max_length=400)
@@ -218,7 +221,7 @@ class WineStore:
             "id": new_id("e"),
             "type": "remove",
             "quantity": amount,
-            "date": utc_today().isoformat(),
+            "date": parse_iso_date(removed_on, "removed_on", default=local_today()).isoformat(),
             "note": reason_text,
             "created_at": utc_now(),
         }
@@ -292,6 +295,89 @@ class WineStore:
 
         wine = self._update(wine_id, mutation)
         return wine, copy.deepcopy(tasting)
+
+    def _create_import_rows(self, rows: List[Tuple[int, Dict[str, Any]]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        created: List[Dict[str, Any]] = []
+        errors: List[Dict[str, Any]] = []
+        for row_number, arguments in rows:
+            try:
+                created.append(self.create_wine(**arguments))
+            except ValidationError as exc:
+                errors.append({"row": row_number, "error": str(exc)})
+            except OSError as exc:
+                errors.append({"row": row_number, "error": "could not write wine: {0}".format(exc)})
+        return created, errors
+
+    def import_csv(self, csv_path: Any, dry_run: Any = False) -> Dict[str, Any]:
+        """Import wine rows from a local CSV spreadsheet export.
+
+        Validation happens in a temporary store first, so a row error never leaves
+        a partial import behind. Set dry_run to preview without touching the cellar.
+        """
+
+        path_text = clean_text(csv_path, "csv_path", required=True, max_length=1000)
+        path = Path(path_text).expanduser()
+        if not path.is_absolute():
+            path = Path.cwd() / path
+        path = path.resolve()
+        if not path.exists():
+            raise ValidationError("CSV file not found: {0}".format(path))
+        if not path.is_file():
+            raise ValidationError("CSV path is not a file: {0}".format(path))
+        preview_only = validate_bool(dry_run, "dry_run")
+
+        rows, row_errors, skipped_blank, ignored_columns = read_wine_csv(path)
+        if not rows and not row_errors:
+            raise ValidationError("CSV contains no wine rows")
+
+        with tempfile.TemporaryDirectory(prefix="wine-cellar-import-") as temporary:
+            probe = WineStore(temporary)
+            _, validation_errors = probe._create_import_rows(rows)
+
+        errors = sorted(row_errors + validation_errors, key=lambda item: item["row"])
+        report: Dict[str, Any] = {
+            "csv_path": str(path),
+            "dry_run": preview_only,
+            "ok": not errors,
+            "rows_found": len(rows) + len(row_errors),
+            "candidate_count": len(rows),
+            "imported_count": 0,
+            "skipped_blank_rows": skipped_blank,
+            "ignored_columns": ignored_columns,
+            "errors": errors,
+            "wines": [],
+        }
+        if errors:
+            return report
+
+        if preview_only:
+            report["wines"] = [
+                {
+                    "row": row_number,
+                    "name": arguments.get("name", ""),
+                    "vintage": arguments.get("vintage", ""),
+                }
+                for row_number, arguments in rows
+            ]
+            return report
+
+        created, write_errors = self._create_import_rows(rows)
+        if write_errors:
+            for wine in created:
+                try:
+                    self._wine_path(wine["id"]).unlink()
+                except OSError:
+                    pass
+            report["ok"] = False
+            report["errors"] = sorted(write_errors, key=lambda item: item["row"])
+            return report
+
+        report["imported_count"] = len(created)
+        report["wines"] = [
+            {"id": wine["id"], "name": wine["name"], "vintage": wine["vintage"]}
+            for wine in created
+        ]
+        return report
 
     def export_json(self, output_path: Any = None) -> Dict[str, Any]:
         wines = self.list()
